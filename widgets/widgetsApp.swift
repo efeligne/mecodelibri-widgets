@@ -37,6 +37,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private var contrastTask: Task<Void, Never>?
     private var leftWindow: NSWindow?
     private var rightWindow: NSWindow?
+    private var nowPlayingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureApplicationMenu()
@@ -55,10 +56,15 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         let rightWindow = makeWidgetWindow(for: .right)
         self.leftWindow = leftWindow
         self.rightWindow = rightWindow
+        let nowPlayingWindow = makeDesktopWindow(
+            for: NowPlayingView(contrast: contrast, settings: settings)
+        )
+        self.nowPlayingWindow = nowPlayingWindow
 
         positionWidgetWindows()
         leftWindow.orderFrontRegardless()
         rightWindow.orderFrontRegardless()
+        nowPlayingWindow.orderFrontRegardless()
 
         monitorTask = Task { [monitor] in
             await monitor.run()
@@ -144,7 +150,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateContrastCapture() {
-        guard let leftWindow, let rightWindow else { return }
+        guard let leftWindow, let rightWindow, let nowPlayingWindow else { return }
         let interval = settings.adaptiveContrast && contrastStatus().message == nil ? settings.refreshInterval : nil
         guard interval != activeInterval else { return }
         activeInterval = interval
@@ -161,14 +167,21 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
             // Wait for any in-flight screenshot before restarting at the new interval.
             await previousTask?.value
             guard !Task.isCancelled else { return }
-            await contrast.run(leftWindow: leftWindow, rightWindow: rightWindow, interval: .seconds(interval))
+            await contrast.run(
+                leftWindow: leftWindow,
+                rightWindow: rightWindow,
+                nowPlayingWindow: nowPlayingWindow,
+                interval: .seconds(interval)
+            )
         }
     }
 
     private func makeWidgetWindow(for column: ContentView.Column) -> NSWindow {
-        let hostingView = NSHostingView(
-            rootView: ContentView(monitor: monitor, column: column, contrast: contrast, settings: settings)
-        )
+        makeDesktopWindow(for: ContentView(monitor: monitor, column: column, contrast: contrast, settings: settings))
+    }
+
+    private func makeDesktopWindow(for content: some View) -> NSWindow {
+        let hostingView = NSHostingView(rootView: content)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
             styleMask: .borderless,
@@ -192,7 +205,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func positionWidgetWindows() {
-        guard let leftWindow, let rightWindow, let screen = NSScreen.screens.first else { return }
+        guard let leftWindow, let rightWindow, let nowPlayingWindow, let screen = NSScreen.screens.first else { return }
         let visibleFrame = screen.visibleFrame
         let top = visibleFrame.maxY - desktopInset
 
@@ -203,6 +216,10 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         rightWindow.setFrameOrigin(NSPoint(
             x: visibleFrame.maxX - rightWindow.frame.width - desktopInset,
             y: top - rightWindow.frame.height
+        ))
+        nowPlayingWindow.setFrameOrigin(NSPoint(
+            x: visibleFrame.minX + desktopInset,
+            y: visibleFrame.minY + desktopInset
         ))
     }
 

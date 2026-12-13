@@ -22,30 +22,38 @@ final class WallpaperContrast {
     private(set) var leftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
     private(set) var rightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
 
+    private(set) var nowPlayingInk: MetricInk = .light
+
+    @ObservationIgnored private var pendingNowPlayingInk: MetricInk?
     @ObservationIgnored private var pendingLeftRows: [MetricRowInk]?
     @ObservationIgnored private var pendingRightRows: [MetricRowInk]?
 
     func resetColors() {
         leftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
         rightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+        nowPlayingInk = .light
     }
 
-    func run(leftWindow: NSWindow, rightWindow: NSWindow, interval: Duration) async {
-        pendingLeftRows = nil
-        pendingRightRows = nil
+    func run(leftWindow: NSWindow, rightWindow: NSWindow, nowPlayingWindow: NSWindow, interval: Duration) async {
+        resetPendingSamples()
 
         while !Task.isCancelled {
             do {
-                try await refresh(leftWindow: leftWindow, rightWindow: rightWindow)
+                try await refresh(leftWindow: leftWindow, rightWindow: rightWindow, nowPlayingWindow: nowPlayingWindow)
             } catch {
-                pendingLeftRows = nil
-                pendingRightRows = nil
+                resetPendingSamples()
             }
             try? await Task.sleep(for: interval)
         }
     }
 
-    private func refresh(leftWindow: NSWindow, rightWindow: NSWindow) async throws {
+    private func resetPendingSamples() {
+        pendingLeftRows = nil
+        pendingRightRows = nil
+        pendingNowPlayingInk = nil
+    }
+
+    private func refresh(leftWindow: NSWindow, rightWindow: NSWindow, nowPlayingWindow: NSWindow) async throws {
         guard let screen = NSScreen.screens.first,
               let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         else { return }
@@ -53,12 +61,12 @@ final class WallpaperContrast {
         let screenFrame = screen.frame
         let leftFrame = leftWindow.frame
         let rightFrame = rightWindow.frame
-        let widgetWindowIDs = [leftWindow.windowNumber, rightWindow.windowNumber]
+        let nowPlayingFrame = nowPlayingWindow.frame
+        let widgetWindowIDs = [leftWindow.windowNumber, rightWindow.windowNumber, nowPlayingWindow.windowNumber]
         let widgetLevel = leftWindow.level.rawValue
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-            pendingLeftRows = nil
-            pendingRightRows = nil
+            resetPendingSamples()
             return
         }
 
@@ -79,11 +87,11 @@ final class WallpaperContrast {
         try Task.checkCancellation()
 
         guard leftWindow.frame == leftFrame, rightWindow.frame == rightFrame,
+              nowPlayingWindow.frame == nowPlayingFrame,
               let currentScreen = NSScreen.screens.first, currentScreen.frame == screenFrame,
               currentScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID == displayID
         else {
-            pendingLeftRows = nil
-            pendingRightRows = nil
+            resetPendingSamples()
             return
         }
 
@@ -93,6 +101,12 @@ final class WallpaperContrast {
         rightRows = confirmedRows(rightSample, after: pendingRightRows, keeping: rightRows)
         pendingLeftRows = leftSample
         pendingRightRows = rightSample
+
+        let nowPlayingSample = ink(in: nowPlayingFrame, on: screenFrame, image: image, previous: nowPlayingInk)
+        if nowPlayingSample == pendingNowPlayingInk {
+            nowPlayingInk = nowPlayingSample
+        }
+        pendingNowPlayingInk = nowPlayingSample
     }
 
     private func confirmedRows(
