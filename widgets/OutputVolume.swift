@@ -13,8 +13,11 @@ struct OutputVolume {
             return nil
         }
 
-        var muted: UInt32 = 0
-        if readAudioProperty(device, kAudioDevicePropertyMute, into: &muted), muted != 0 {
+        let mainMute = isMuted(device)
+        if mainMute == true { return 0 }
+
+        let channels = (0..<outputChannelCount(device)).map { UInt32($0 + 1) }
+        if mainMute == nil, !channels.isEmpty, channels.allSatisfy({ isMuted(device, element: $0) == true }) {
             return 0
         }
 
@@ -24,21 +27,28 @@ struct OutputVolume {
             return percent(Double(volume))
         }
 
-        let volumes = (0..<outputChannelCount(device)).compactMap { index -> Double? in
-            let channel = UInt32(index + 1)
+        let volumes = channels.compactMap { channel -> Double? in
+            if isMuted(device, element: channel) == true { return 0 }
             var volume: Float32 = 0
             guard readAudioProperty(device, kAudioDevicePropertyVolumeScalar, element: channel, into: &volume),
                   volume.isFinite else {
                 return nil
             }
-            var muted: UInt32 = 0
-            if readAudioProperty(device, kAudioDevicePropertyMute, element: channel, into: &muted), muted != 0 {
-                return 0
-            }
             return Double(volume)
         }
         guard !volumes.isEmpty else { return nil }
         return percent(volumes.reduce(0, +) / Double(volumes.count))
+    }
+
+    private static func isMuted(
+        _ device: AudioDeviceID,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) -> Bool? {
+        var muted: UInt32 = 0
+        guard readAudioProperty(device, kAudioDevicePropertyMute, element: element, into: &muted) else {
+            return nil
+        }
+        return muted != 0
     }
 
     private static func percent(_ fraction: Double) -> Double? {

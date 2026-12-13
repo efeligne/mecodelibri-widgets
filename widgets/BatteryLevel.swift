@@ -1,7 +1,11 @@
 import IOKit.ps
 
-struct BatteryLevel {
-    static func read() -> Double? {
+struct BatteryLevel: Equatable {
+    let percent: Double
+    let isConnectedToPower: Bool
+    let isCharging: Bool
+
+    static func read() -> BatteryLevel? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() else {
             return nil
@@ -18,7 +22,14 @@ struct BatteryLevel {
                   current >= 0, maximum > 0 else {
                 continue
             }
-            return min(Double(current) / Double(maximum), 1) * 100
+            let isCharging = description[kIOPSIsChargingKey] as? Bool == true
+            let powerSource = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
+            let sourceState = description[kIOPSPowerSourceStateKey] as? String ?? (powerSource as String?)
+            return BatteryLevel(
+                percent: min(Double(current) / Double(maximum), 1) * 100,
+                isConnectedToPower: isCharging || sourceState == kIOPSACPowerValue,
+                isCharging: isCharging
+            )
         }
         return nil
     }

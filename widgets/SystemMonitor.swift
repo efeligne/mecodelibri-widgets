@@ -12,11 +12,11 @@ import SwiftUI
 final class SystemMonitor {
     private let cpu = CPUUsage()
 
-    private(set) var cpuUsage: Double = 0
-    private(set) var ramUsage: Double = 0
-    private(set) var diskUsage: Double = 0
+    private(set) var cpuUsage: Double?
+    private(set) var ramUsage: Double?
+    private(set) var diskUsage: Double?
 
-    private(set) var batteryLevel: Double?
+    private(set) var batteryLevel: BatteryLevel?
     private(set) var outputVolume: Double?
     private(set) var displayBrightness: Double?
     private(set) var wifiSignal: Double?
@@ -45,21 +45,21 @@ final class SystemMonitor {
 
     private func updateCPU() async {
         while !Task.isCancelled {
-            cpuUsage = cpu.read() ?? cpuUsage
+            cpuUsage = cpu.read()
             try? await Task.sleep(for: .seconds(3))
         }
     }
 
     private func updateRAM() async {
         while !Task.isCancelled {
-            ramUsage = RAMUsage.read() ?? ramUsage
+            ramUsage = RAMUsage.read()
             try? await Task.sleep(for: .seconds(15))
         }
     }
     
     private func updateDiskUsage() async {
         while !Task.isCancelled {
-            diskUsage = DiskUsage.read() ?? diskUsage
+            diskUsage = DiskUsage.read()
             try? await Task.sleep(for: .seconds(60))
         }
     }
