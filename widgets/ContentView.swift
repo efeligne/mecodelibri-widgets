@@ -35,24 +35,39 @@ func metricRow(_ systemName: String, _ value: Double?) -> some View {
 }
 
 struct ContentView: View {
-    @State private var monitor = SystemMonitor()
-    
+    enum Column {
+        case left
+        case right
+    }
+
+    let monitor: SystemMonitor
+    let column: Column
+
     var body: some View {
         Grid(horizontalSpacing: 0, verticalSpacing: -10) {
-            metricRow("cpu", monitor.cpuUsage)
-            metricRow("memorychip", monitor.ramUsage)
-            metricRow("internaldrive", monitor.diskUsage)
-            metricRow("battery.100", monitor.batteryLevel)
-            metricRow("speaker.wave.2", monitor.outputVolume)
-            metricRow("sun.max", monitor.displayBrightness)
-            metricRow("wifi", monitor.wifiSignal)
-        }
-        .task {
-            await monitor.run()
+            switch column {
+            case .left:
+                metricRow("cpu", monitor.cpuUsage)
+                metricRow("memorychip", monitor.ramUsage)
+                metricRow("internaldrive", monitor.diskUsage)
+                metricRow("battery.100", monitor.batteryLevel)
+            case .right:
+                metricRow("speaker.wave.2", monitor.outputVolume)
+                metricRow("sun.max", monitor.displayBrightness)
+                metricRow("wifi", monitor.wifiSignal)
+                metricRow("clock", monitor.dayProgress)
+            }
         }
     }
 }
 
 #Preview {
-    ContentView()
+    let monitor = SystemMonitor()
+    HStack(alignment: .top) {
+        ContentView(monitor: monitor, column: .left)
+        ContentView(monitor: monitor, column: .right)
+    }
+    .task {
+        await monitor.run()
+    }
 }

@@ -20,6 +20,7 @@ final class SystemMonitor {
     private(set) var outputVolume: Double?
     private(set) var displayBrightness: Double?
     private(set) var wifiSignal: Double?
+    private(set) var dayProgress = DayProgress.read()
 
     func run() async {
         async let cpuTask: Void = updateCPU()
@@ -37,6 +38,7 @@ final class SystemMonitor {
             outputVolume = OutputVolume.read()
             displayBrightness = DisplayBrightness.read()
             wifiSignal = WiFiSignal.read()
+            dayProgress = DayProgress.read()
             try? await Task.sleep(for: .seconds(3))
         }
     }

@@ -25,12 +25,34 @@ struct WidgetsApp {
 @MainActor
 private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private let desktopInset: CGFloat = 24
-    private var widgetWindow: NSWindow?
+    private let monitor = SystemMonitor()
+    private var monitorTask: Task<Void, Never>?
+    private var leftWindow: NSWindow?
+    private var rightWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureApplicationMenu()
 
-        let hostingView = NSHostingView(rootView: ContentView())
+        let leftWindow = makeWidgetWindow(for: .left)
+        let rightWindow = makeWidgetWindow(for: .right)
+        self.leftWindow = leftWindow
+        self.rightWindow = rightWindow
+
+        positionWidgetWindows()
+        leftWindow.orderFrontRegardless()
+        rightWindow.orderFrontRegardless()
+
+        monitorTask = Task { [monitor] in
+            await monitor.run()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        monitorTask?.cancel()
+    }
+
+    private func makeWidgetWindow(for column: ContentView.Column) -> NSWindow {
+        let hostingView = NSHostingView(rootView: ContentView(monitor: monitor, column: column))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
             styleMask: .borderless,
@@ -45,22 +67,25 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         window.isRestorable = false
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
-        widgetWindow = window
-
-        positionWidgetWindow()
-        window.orderFrontRegardless()
+        return window
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        positionWidgetWindow()
+        positionWidgetWindows()
     }
 
-    private func positionWidgetWindow() {
-        guard let window = widgetWindow, let screen = NSScreen.screens.first else { return }
+    private func positionWidgetWindows() {
+        guard let leftWindow, let rightWindow, let screen = NSScreen.screens.first else { return }
         let visibleFrame = screen.visibleFrame
-        window.setFrameOrigin(NSPoint(
-            x: visibleFrame.maxX - window.frame.width - desktopInset,
-            y: visibleFrame.maxY - window.frame.height - desktopInset
+        let top = visibleFrame.maxY - desktopInset
+
+        leftWindow.setFrameOrigin(NSPoint(
+            x: visibleFrame.minX + desktopInset,
+            y: top - leftWindow.frame.height
+        ))
+        rightWindow.setFrameOrigin(NSPoint(
+            x: visibleFrame.maxX - rightWindow.frame.width - desktopInset,
+            y: top - rightWindow.frame.height
         ))
     }
 
