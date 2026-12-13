@@ -26,7 +26,9 @@ struct WidgetsApp {
 private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private let desktopInset: CGFloat = 24
     private let monitor = SystemMonitor()
+    private let contrast = WallpaperContrast()
     private var monitorTask: Task<Void, Never>?
+    private var contrastTask: Task<Void, Never>?
     private var leftWindow: NSWindow?
     private var rightWindow: NSWindow?
 
@@ -45,14 +47,20 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         monitorTask = Task { [monitor] in
             await monitor.run()
         }
+        contrastTask = Task { [contrast] in
+            await contrast.run(leftWindow: leftWindow, rightWindow: rightWindow)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         monitorTask?.cancel()
+        contrastTask?.cancel()
     }
 
     private func makeWidgetWindow(for column: ContentView.Column) -> NSWindow {
-        let hostingView = NSHostingView(rootView: ContentView(monitor: monitor, column: column))
+        let hostingView = NSHostingView(
+            rootView: ContentView(monitor: monitor, column: column, contrast: contrast)
+        )
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
             styleMask: .borderless,
@@ -65,7 +73,8 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         window.hasShadow = false
         window.isMovable = false
         window.isRestorable = false
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        // Wallpaper apps can place their windows just below the desktop icons.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         return window
     }
