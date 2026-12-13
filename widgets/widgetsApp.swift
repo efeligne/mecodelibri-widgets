@@ -13,5 +13,6 @@ struct widgetsApp: App {
         WindowGroup {
             ContentView()
         }
+        .windowStyle(.plain)
     }
 }
