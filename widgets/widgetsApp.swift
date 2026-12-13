@@ -7,6 +7,7 @@
 
 import AppKit
 import CoreGraphics
+import IOKit.ps
 import SwiftUI
 
 @main
@@ -27,6 +28,11 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private let desktopInset: CGFloat = 24
     private let monitor = SystemMonitor()
     private let contrast = WallpaperContrast()
+    private let settings = WidgetSettings()
+    private var widgetMenu: WidgetMenu?
+    private var activeInterval: Double?
+    private var lowPowerObserver: NSObjectProtocol?
+    private var powerSourceObserver: CFRunLoopSource?
     private var monitorTask: Task<Void, Never>?
     private var contrastTask: Task<Void, Never>?
     private var leftWindow: NSWindow?
@@ -34,6 +40,16 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureApplicationMenu()
+        widgetMenu = WidgetMenu(
+            settings: settings,
+            settingsChanged: { [weak self] in self?.applySettings() },
+            contrastStatus: { [weak self] in self?.contrastStatus() ?? (nil, false) },
+            requestCapturePermission: { [weak self] in
+                _ = CGRequestScreenCaptureAccess()
+                self?.updateContrastCapture()
+            }
+        )
+        applyDockPolicy()
 
         let leftWindow = makeWidgetWindow(for: .left)
         let rightWindow = makeWidgetWindow(for: .right)
@@ -47,19 +63,111 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         monitorTask = Task { [monitor] in
             await monitor.run()
         }
-        contrastTask = Task { [contrast] in
-            await contrast.run(leftWindow: leftWindow, rightWindow: rightWindow)
-        }
+        observePowerChanges()
+        updateContrastCapture()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         monitorTask?.cancel()
         contrastTask?.cancel()
+        if let lowPowerObserver {
+            NotificationCenter.default.removeObserver(lowPowerObserver)
+        }
+        if let powerSourceObserver {
+            CFRunLoopSourceInvalidate(powerSourceObserver)
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updateContrastCapture()
+    }
+
+    private func applySettings() {
+        applyDockPolicy()
+        updateContrastCapture()
+    }
+
+    private func applyDockPolicy() {
+        let application = NSApplication.shared
+        let policy: NSApplication.ActivationPolicy = settings.hideDockIcon ? .accessory : .regular
+        if application.activationPolicy() != policy, !application.setActivationPolicy(policy) {
+            settings.hideDockIcon = application.activationPolicy() == .accessory
+        }
+    }
+
+    private func observePowerChanges() {
+        lowPowerObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateContrastCapture()
+            }
+        }
+
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        powerSourceObserver = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            // The source is scheduled on the main run loop for the lifetime of the delegate.
+            MainActor.assumeIsolated {
+                let delegate = Unmanaged<WidgetsAppDelegate>.fromOpaque(context).takeUnretainedValue()
+                delegate.updateContrastCapture()
+            }
+        }, context)?.takeRetainedValue()
+
+        if let powerSourceObserver {
+            CFRunLoopAddSource(CFRunLoopGetMain(), powerSourceObserver, .commonModes)
+        }
+    }
+
+    private var isOnBatteryPower: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return false }
+        let powerSource = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
+        return powerSource as String? == kIOPSBatteryPowerValue
+    }
+
+    private func contrastStatus() -> (message: String?, needsPermission: Bool) {
+        guard settings.adaptiveContrast else { return (nil, false) }
+        if settings.liquidGlass {
+            return ("Paused: Liquid Glass", false)
+        }
+        let lowPower = settings.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
+        let battery = settings.pauseOnBatteryPower && isOnBatteryPower
+        switch (lowPower, battery) {
+        case (true, true): return ("Paused: Low Power Mode and battery power", false)
+        case (true, false): return ("Paused: Low Power Mode", false)
+        case (false, true): return ("Paused: Battery power", false)
+        case (false, false):
+            return CGPreflightScreenCaptureAccess() ? (nil, false) : ("Screen recording permission needed", true)
+        }
+    }
+
+    private func updateContrastCapture() {
+        guard let leftWindow, let rightWindow else { return }
+        let interval = settings.adaptiveContrast && contrastStatus().message == nil ? settings.refreshInterval : nil
+        guard interval != activeInterval else { return }
+        activeInterval = interval
+
+        let previousTask = contrastTask
+        previousTask?.cancel()
+
+        guard let interval else {
+            contrast.resetColors()
+            return
+        }
+
+        contrastTask = Task { [contrast] in
+            // Wait for any in-flight screenshot before restarting at the new interval.
+            await previousTask?.value
+            guard !Task.isCancelled else { return }
+            await contrast.run(leftWindow: leftWindow, rightWindow: rightWindow, interval: .seconds(interval))
+        }
     }
 
     private func makeWidgetWindow(for column: ContentView.Column) -> NSWindow {
         let hostingView = NSHostingView(
-            rootView: ContentView(monitor: monitor, column: column, contrast: contrast)
+            rootView: ContentView(monitor: monitor, column: column, contrast: contrast, settings: settings)
         )
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),

@@ -19,22 +19,29 @@ enum MetricLayout {
 }
 
 private extension MetricInk {
-    var color: Color { isDark ? .black : .white }
-    var edgeColor: Color { isDark ? .white : .black }
+    func color(usingGlass: Bool) -> Color {
+        if usingGlass { return .primary }
+        return isDark ? .black : .white
+    }
+
+    func edgeColor(usingGlass: Bool) -> Color {
+        if usingGlass { return .clear }
+        return isDark ? .white.opacity(0.9) : .black.opacity(0.9)
+    }
 }
 
 private struct MetricProgressStyle: ProgressViewStyle {
-    let ink: MetricInk
+    let color: Color
 
     func makeBody(configuration: Configuration) -> some View {
         let fraction = configuration.fractionCompleted ?? 0
 
         ZStack(alignment: .leading) {
             Capsule()
-                .fill(ink.color.opacity(0.35))
+                .fill(color.opacity(0.35))
             GeometryReader { geometry in
                 Capsule()
-                    .fill(ink.color)
+                    .fill(color)
                     .frame(width: geometry.size.width * fraction)
             }
         }
@@ -42,12 +49,12 @@ private struct MetricProgressStyle: ProgressViewStyle {
     }
 }
 
-private func metricRow(_ systemName: String, _ value: Double?, ink: MetricRowInk) -> some View {
+private func metricRow(_ systemName: String, _ value: Double?, ink: MetricRowInk, usingGlass: Bool) -> some View {
     GridRow {
         Image(systemName: systemName)
             .imageScale(.large)
-            .foregroundStyle(ink.icon.color)
-            .shadow(color: ink.icon.edgeColor.opacity(0.9), radius: 1)
+            .foregroundStyle(ink.icon.color(usingGlass: usingGlass))
+            .shadow(color: ink.icon.edgeColor(usingGlass: usingGlass), radius: 1)
             .frame(width: MetricLayout.iconWidth, height: MetricLayout.rowHeight)
 
         Group {
@@ -58,13 +65,13 @@ private func metricRow(_ systemName: String, _ value: Double?, ink: MetricRowInk
             }
         }
         .fontDesign(.rounded)
-        .foregroundStyle(ink.value.color)
-        .shadow(color: ink.value.edgeColor.opacity(0.9), radius: 1)
+        .foregroundStyle(ink.value.color(usingGlass: usingGlass))
+        .shadow(color: ink.value.edgeColor(usingGlass: usingGlass), radius: 1)
         .padding(.trailing, MetricLayout.trailingInset)
         .frame(width: MetricLayout.valueWidth, height: MetricLayout.rowHeight)
 
         ProgressView(value: value ?? 0, total: 100)
-            .progressViewStyle(MetricProgressStyle(ink: ink.bar))
+            .progressViewStyle(MetricProgressStyle(color: ink.bar.color(usingGlass: usingGlass)))
             .padding(.trailing, MetricLayout.trailingInset)
             .frame(width: MetricLayout.barWidth)
     }
@@ -79,6 +86,7 @@ struct ContentView: View {
     let monitor: SystemMonitor
     let column: Column
     let contrast: WallpaperContrast
+    let settings: WidgetSettings
 
     var body: some View {
         let ink = switch column {
@@ -86,29 +94,32 @@ struct ContentView: View {
         case .right: contrast.rightRows
         }
 
+        let usingGlass = settings.liquidGlass
         Grid(horizontalSpacing: 0, verticalSpacing: MetricLayout.rowSpacing) {
             switch column {
             case .left:
-                metricRow("cpu", monitor.cpuUsage, ink: ink[0])
-                metricRow("memorychip", monitor.ramUsage, ink: ink[1])
-                metricRow("internaldrive", monitor.diskUsage, ink: ink[2])
-                metricRow("battery.100", monitor.batteryLevel, ink: ink[3])
+                metricRow("cpu", monitor.cpuUsage, ink: ink[0], usingGlass: usingGlass)
+                metricRow("memorychip", monitor.ramUsage, ink: ink[1], usingGlass: usingGlass)
+                metricRow("internaldrive", monitor.diskUsage, ink: ink[2], usingGlass: usingGlass)
+                metricRow("battery.100", monitor.batteryLevel, ink: ink[3], usingGlass: usingGlass)
             case .right:
-                metricRow("speaker.wave.2", monitor.outputVolume, ink: ink[0])
-                metricRow("sun.max", monitor.displayBrightness, ink: ink[1])
-                metricRow("wifi", monitor.wifiSignal, ink: ink[2])
-                metricRow("clock", monitor.dayProgress, ink: ink[3])
+                metricRow("speaker.wave.2", monitor.outputVolume, ink: ink[0], usingGlass: usingGlass)
+                metricRow("sun.max", monitor.displayBrightness, ink: ink[1], usingGlass: usingGlass)
+                metricRow("wifi", monitor.wifiSignal, ink: ink[2], usingGlass: usingGlass)
+                metricRow("clock", monitor.dayProgress, ink: ink[3], usingGlass: usingGlass)
             }
         }
+        .glassEffect(usingGlass ? .regular : .identity, in: .rect(cornerRadius: 18))
     }
 }
 
 #Preview {
     let monitor = SystemMonitor()
     let contrast = WallpaperContrast()
+    let settings = WidgetSettings()
     HStack(alignment: .top) {
-        ContentView(monitor: monitor, column: .left, contrast: contrast)
-        ContentView(monitor: monitor, column: .right, contrast: contrast)
+        ContentView(monitor: monitor, column: .left, contrast: contrast, settings: settings)
+        ContentView(monitor: monitor, column: .right, contrast: contrast, settings: settings)
     }
     .task {
         await monitor.run()

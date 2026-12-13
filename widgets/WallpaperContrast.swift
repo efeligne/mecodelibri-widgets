@@ -25,8 +25,14 @@ final class WallpaperContrast {
     @ObservationIgnored private var pendingLeftRows: [MetricRowInk]?
     @ObservationIgnored private var pendingRightRows: [MetricRowInk]?
 
-    func run(leftWindow: NSWindow, rightWindow: NSWindow) async {
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { return }
+    func resetColors() {
+        leftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+        rightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+    }
+
+    func run(leftWindow: NSWindow, rightWindow: NSWindow, interval: Duration) async {
+        pendingLeftRows = nil
+        pendingRightRows = nil
 
         while !Task.isCancelled {
             do {
@@ -35,7 +41,7 @@ final class WallpaperContrast {
                 pendingLeftRows = nil
                 pendingRightRows = nil
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: interval)
         }
     }
 
@@ -68,6 +74,7 @@ final class WallpaperContrast {
         configuration.height = max(1, Int(CGFloat(configuration.width) * screenFrame.height / screenFrame.width))
         configuration.showsCursor = false
         configuration.ignoreShadowsDisplay = true
+        try Task.checkCancellation()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         try Task.checkCancellation()
 
