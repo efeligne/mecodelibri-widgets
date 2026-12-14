@@ -2,13 +2,12 @@ import SwiftUI
 
 struct NowPlayingView: View {
     let contrast: WallpaperContrast
-    let settings: WidgetSettings
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playback: NowPlayingStatus = .idle
 
     var body: some View {
-        let usingGlass = settings.liquidGlass
+        let usingGlass = contrast.state.usesGlass
         let color: Color = usingGlass ? .primary : (contrast.nowPlayingInk.isDark ? .black : .white)
         let edge: Color = contrast.nowPlayingInk.isDark ? .white : .black
 

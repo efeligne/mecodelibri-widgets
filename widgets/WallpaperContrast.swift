@@ -3,13 +3,6 @@ import CoreGraphics
 import Observation
 import ScreenCaptureKit
 
-enum MetricInk: Equatable {
-    case light
-    case dark
-
-    var isDark: Bool { self == .dark }
-}
-
 struct MetricRowInk: Equatable {
     var icon: MetricInk = .light
     var value: MetricInk = .light
@@ -19,29 +12,72 @@ struct MetricRowInk: Equatable {
 @MainActor
 @Observable
 final class WallpaperContrast {
-    private(set) var leftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
-    private(set) var rightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+    var state = ContrastState(mode: .adaptive, usesGlass: false)
 
-    private(set) var nowPlayingInk: MetricInk = .light
+    private var adaptiveLeftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+    private var adaptiveRightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
+    private var adaptiveNowPlayingInk: MetricInk = .light
+    private var adaptiveClockInk: MetricInk = .light
+    private var adaptiveWeatherInk: MetricInk = .light
+
+    var leftRows: [MetricRowInk] { fixedRows ?? adaptiveLeftRows }
+    var rightRows: [MetricRowInk] { fixedRows ?? adaptiveRightRows }
+    var nowPlayingInk: MetricInk { state.fixedInk ?? adaptiveNowPlayingInk }
+    var clockInk: MetricInk { state.fixedInk ?? adaptiveClockInk }
+    var weatherInk: MetricInk { state.fixedInk ?? adaptiveWeatherInk }
+
+    private var fixedRows: [MetricRowInk]? {
+        guard let ink = state.fixedInk else { return nil }
+        return Array(repeating: MetricRowInk(icon: ink, value: ink, bar: ink), count: MetricLayout.rowCount)
+    }
 
     @ObservationIgnored private var pendingNowPlayingInk: MetricInk?
+    @ObservationIgnored private var pendingClockInk: MetricInk?
+    @ObservationIgnored private var pendingWeatherInk: MetricInk?
     @ObservationIgnored private var pendingLeftRows: [MetricRowInk]?
     @ObservationIgnored private var pendingRightRows: [MetricRowInk]?
 
-    func resetColors() {
-        leftRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
-        rightRows = Array(repeating: MetricRowInk(), count: MetricLayout.rowCount)
-        nowPlayingInk = .light
-    }
-
-    func run(leftWindow: NSWindow, rightWindow: NSWindow, nowPlayingWindow: NSWindow, interval: Duration) async {
+    func run(
+        leftWindow: NSWindow,
+        rightWindow: NSWindow,
+        nowPlayingWindow: NSWindow,
+        clockWindow: NSWindow,
+        weatherWindow: NSWindow,
+        interval: Duration,
+        onPhaseChange: () -> Void,
+        onPermissionLost: () -> Void
+    ) async {
         resetPendingSamples()
 
         while !Task.isCancelled {
+            guard CGPreflightScreenCaptureAccess() else {
+                onPermissionLost()
+                return
+            }
+
+            let phase: ContrastState.CapturePhase
             do {
-                try await refresh(leftWindow: leftWindow, rightWindow: rightWindow, nowPlayingWindow: nowPlayingWindow)
+                phase = try await refresh(
+                    leftWindow: leftWindow,
+                    rightWindow: rightWindow,
+                    nowPlayingWindow: nowPlayingWindow,
+                    clockWindow: clockWindow,
+                    weatherWindow: weatherWindow
+                )
             } catch {
+                guard !Task.isCancelled else { return }
                 resetPendingSamples()
+                phase = .waitingForWallpaper
+            }
+
+            guard !Task.isCancelled else { return }
+            guard CGPreflightScreenCaptureAccess() else {
+                onPermissionLost()
+                return
+            }
+            if state.capturePhase != phase {
+                state.capturePhase = phase
+                onPhaseChange()
             }
             try? await Task.sleep(for: interval)
         }
@@ -51,23 +87,37 @@ final class WallpaperContrast {
         pendingLeftRows = nil
         pendingRightRows = nil
         pendingNowPlayingInk = nil
+        pendingClockInk = nil
+        pendingWeatherInk = nil
     }
 
-    private func refresh(leftWindow: NSWindow, rightWindow: NSWindow, nowPlayingWindow: NSWindow) async throws {
+    private func refresh(
+        leftWindow: NSWindow,
+        rightWindow: NSWindow,
+        nowPlayingWindow: NSWindow,
+        clockWindow: NSWindow,
+        weatherWindow: NSWindow
+    ) async throws -> ContrastState.CapturePhase {
         guard let screen = NSScreen.screens.first,
               let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        else { return }
+        else {
+            resetPendingSamples()
+            return .waitingForWallpaper
+        }
 
         let screenFrame = screen.frame
         let leftFrame = leftWindow.frame
         let rightFrame = rightWindow.frame
         let nowPlayingFrame = nowPlayingWindow.frame
-        let widgetWindowIDs = [leftWindow.windowNumber, rightWindow.windowNumber, nowPlayingWindow.windowNumber]
+        let clockFrame = clockWindow.frame
+        let weatherFrame = weatherWindow.frame
+        let windows = [leftWindow, rightWindow, nowPlayingWindow, clockWindow, weatherWindow]
+        let widgetWindowIDs = windows.map(\.windowNumber)
         let widgetLevel = leftWindow.level.rawValue
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             resetPendingSamples()
-            return
+            return .waitingForWallpaper
         }
 
         // Desktop-level widgets can be absent when enumeration excludes desktop windows.
@@ -87,26 +137,43 @@ final class WallpaperContrast {
         try Task.checkCancellation()
 
         guard leftWindow.frame == leftFrame, rightWindow.frame == rightFrame,
-              nowPlayingWindow.frame == nowPlayingFrame,
+              nowPlayingWindow.frame == nowPlayingFrame, clockWindow.frame == clockFrame,
+              weatherWindow.frame == weatherFrame,
               let currentScreen = NSScreen.screens.first, currentScreen.frame == screenFrame,
               currentScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID == displayID
         else {
             resetPendingSamples()
-            return
+            return .waitingForWallpaper
         }
 
-        let leftSample = sampleRows(in: leftFrame, on: screenFrame, image: image, previous: leftRows)
-        let rightSample = sampleRows(in: rightFrame, on: screenFrame, image: image, previous: rightRows)
-        leftRows = confirmedRows(leftSample, after: pendingLeftRows, keeping: leftRows)
-        rightRows = confirmedRows(rightSample, after: pendingRightRows, keeping: rightRows)
+        guard CGPreflightScreenCaptureAccess() else { return .waitingForWallpaper }
+
+        let phase: ContrastState.CapturePhase = pendingLeftRows == nil ? .sampling : .active
+        let leftSample = sampleRows(in: leftFrame, on: screenFrame, image: image, previous: adaptiveLeftRows)
+        let rightSample = sampleRows(in: rightFrame, on: screenFrame, image: image, previous: adaptiveRightRows)
+        adaptiveLeftRows = confirmedRows(leftSample, after: pendingLeftRows, keeping: adaptiveLeftRows)
+        adaptiveRightRows = confirmedRows(rightSample, after: pendingRightRows, keeping: adaptiveRightRows)
         pendingLeftRows = leftSample
         pendingRightRows = rightSample
 
-        let nowPlayingSample = ink(in: nowPlayingFrame, on: screenFrame, image: image, previous: nowPlayingInk)
+        let nowPlayingSample = ink(in: nowPlayingFrame, on: screenFrame, image: image, previous: adaptiveNowPlayingInk)
         if nowPlayingSample == pendingNowPlayingInk {
-            nowPlayingInk = nowPlayingSample
+            adaptiveNowPlayingInk = nowPlayingSample
         }
         pendingNowPlayingInk = nowPlayingSample
+
+        let clockSample = ink(in: clockFrame, on: screenFrame, image: image, previous: adaptiveClockInk)
+        if clockSample == pendingClockInk {
+            adaptiveClockInk = clockSample
+        }
+        pendingClockInk = clockSample
+
+        let weatherSample = ink(in: weatherFrame, on: screenFrame, image: image, previous: adaptiveWeatherInk)
+        if weatherSample == pendingWeatherInk {
+            adaptiveWeatherInk = weatherSample
+        }
+        pendingWeatherInk = weatherSample
+        return phase
     }
 
     private func confirmedRows(

@@ -1,0 +1,66 @@
+import SwiftUI
+
+struct WeatherView: View {
+    let model: WeatherModel
+    let contrast: WallpaperContrast
+
+    var body: some View {
+        let usingGlass = contrast.state.usesGlass
+        let ink = contrast.weatherInk
+        let location = model.location
+
+        Group {
+            switch model.status {
+            case .current(let reading):
+                conditions(reading, isStale: false)
+            case .stale(let reading):
+                conditions(reading, isStale: true)
+            case .loading:
+                status("Loading weather…", symbol: "cloud")
+            case .unavailable:
+                status("Weather unavailable", symbol: "exclamationmark.circle")
+            }
+        }
+        .foregroundStyle(ink.color(usingGlass: usingGlass))
+        .shadow(color: ink.edgeColor(usingGlass: usingGlass), radius: 1)
+        .padding(.horizontal, 12)
+        .frame(width: 164, height: 46, alignment: .trailing)
+        .glassEffect(usingGlass ? .regular : .identity, in: .rect(cornerRadius: 12))
+        .task(id: location) {
+            await model.refresh(for: location)
+        }
+    }
+
+    private func conditions(_ reading: WeatherReading, isStale: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: reading.symbol)
+                .font(.system(size: 19, weight: .regular))
+                .frame(width: 22, height: 22)
+                .accessibilityLabel(Text(reading.condition))
+
+            HStack(spacing: 8) {
+                Text("\(reading.temperature, format: .number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))°C")
+                    .font(.system(size: 16, design: .monospaced))
+                    .tracking(1.2)
+                    .accessibilityLabel(Text("\(reading.temperature, format: .number.precision(.fractionLength(0))) degrees Celsius"))
+                if isStale {
+                    Text("Stale")
+                        .font(.caption2.weight(.regular))
+                        .opacity(0.8)
+                }
+            }
+        }
+    }
+
+    private func status(_ title: LocalizedStringKey, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .regular))
+                .frame(width: 22, height: 22)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.caption)
+        }
+    }
+}

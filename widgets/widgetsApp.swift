@@ -27,6 +27,7 @@ struct WidgetsApp {
 private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private let desktopInset: CGFloat = 24
     private let monitor = SystemMonitor()
+    private let weather = WeatherModel()
     private let contrast = WallpaperContrast()
     private let settings = WidgetSettings()
     private var widgetMenu: WidgetMenu?
@@ -38,16 +39,23 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private var leftWindow: NSWindow?
     private var rightWindow: NSWindow?
     private var nowPlayingWindow: NSWindow?
+    private var clockWindow: NSWindow?
+    private var weatherWindow: NSWindow?
+    private var weatherLocationWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureApplicationMenu()
         widgetMenu = WidgetMenu(
             settings: settings,
             settingsChanged: { [weak self] in self?.applySettings() },
-            contrastStatus: { [weak self] in self?.contrastStatus() ?? (nil, false) },
+            contrastState: { [contrast] in contrast.state },
+            openWeatherLocation: { [weak self] in self?.showWeatherLocation() },
             requestCapturePermission: { [weak self] in
+                guard let self else { return }
+                updateContrastCapture()
+                guard contrast.state.canRequestScreenRecording else { return }
                 _ = CGRequestScreenCaptureAccess()
-                self?.updateContrastCapture()
+                updateContrastCapture()
             }
         )
         applyDockPolicy()
@@ -57,20 +65,26 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         self.leftWindow = leftWindow
         self.rightWindow = rightWindow
         let nowPlayingWindow = makeDesktopWindow(
-            for: NowPlayingView(contrast: contrast, settings: settings)
+            for: NowPlayingView(contrast: contrast)
         )
         self.nowPlayingWindow = nowPlayingWindow
+        let clockWindow = makeDesktopWindow(for: DesktopClockView(contrast: contrast))
+        self.clockWindow = clockWindow
+        let weatherWindow = makeDesktopWindow(for: WeatherView(model: weather, contrast: contrast))
+        self.weatherWindow = weatherWindow
 
         positionWidgetWindows()
+        updateContrastCapture()
         leftWindow.orderFrontRegardless()
         rightWindow.orderFrontRegardless()
         nowPlayingWindow.orderFrontRegardless()
+        clockWindow.orderFrontRegardless()
+        weatherWindow.orderFrontRegardless()
 
         monitorTask = Task { [monitor] in
             await monitor.run()
         }
         observePowerChanges()
-        updateContrastCapture()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -133,51 +147,50 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         return powerSource as String? == kIOPSBatteryPowerValue
     }
 
-    private func contrastStatus() -> (message: String?, needsPermission: Bool) {
-        guard settings.adaptiveContrast else { return (nil, false) }
-        if settings.liquidGlass {
-            return ("Paused: Liquid Glass", false)
+    private func updateContrastCapture(restart: Bool = false) {
+        guard let leftWindow, let rightWindow, let nowPlayingWindow, let clockWindow, let weatherWindow else { return }
+        let adaptive = settings.contrastMode == .adaptive
+        var state = ContrastState(
+            mode: settings.contrastMode,
+            usesGlass: settings.liquidGlass,
+            pausedByLowPowerMode: adaptive && settings.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled,
+            pausedByBatteryPower: adaptive && settings.pauseOnBatteryPower && isOnBatteryPower,
+            hasScreenRecordingPermission: adaptive && CGPreflightScreenCaptureAccess(),
+            capturePhase: contrast.state.capturePhase
+        )
+        let interval = state.shouldCapture ? settings.refreshInterval : nil
+        let needsRestart = interval != activeInterval || (restart && interval != nil)
+        if needsRestart, interval != nil {
+            state.capturePhase = .sampling
         }
-        let lowPower = settings.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
-        let battery = settings.pauseOnBatteryPower && isOnBatteryPower
-        switch (lowPower, battery) {
-        case (true, true): return ("Paused: Low Power Mode and battery power", false)
-        case (true, false): return ("Paused: Low Power Mode", false)
-        case (false, true): return ("Paused: Battery power", false)
-        case (false, false):
-            return CGPreflightScreenCaptureAccess() ? (nil, false) : ("Screen recording permission needed", true)
-        }
-    }
+        contrast.state = state
+        widgetMenu?.refreshContrastStatus()
 
-    private func updateContrastCapture() {
-        guard let leftWindow, let rightWindow, let nowPlayingWindow else { return }
-        let interval = settings.adaptiveContrast && contrastStatus().message == nil ? settings.refreshInterval : nil
-        guard interval != activeInterval else { return }
+        guard needsRestart else { return }
         activeInterval = interval
-
         let previousTask = contrastTask
         previousTask?.cancel()
+        guard let interval else { return }
 
-        guard let interval else {
-            contrast.resetColors()
-            return
-        }
-
-        contrastTask = Task { [contrast] in
-            // Wait for any in-flight screenshot before restarting at the new interval.
+        contrastTask = Task { [weak self, contrast] in
+            // Wait for any in-flight screenshot before starting the new cycle.
             await previousTask?.value
             guard !Task.isCancelled else { return }
             await contrast.run(
                 leftWindow: leftWindow,
                 rightWindow: rightWindow,
                 nowPlayingWindow: nowPlayingWindow,
-                interval: .seconds(interval)
+                clockWindow: clockWindow,
+                weatherWindow: weatherWindow,
+                interval: .seconds(interval),
+                onPhaseChange: { self?.widgetMenu?.refreshContrastStatus() },
+                onPermissionLost: { self?.updateContrastCapture() }
             )
         }
     }
 
     private func makeWidgetWindow(for column: ContentView.Column) -> NSWindow {
-        makeDesktopWindow(for: ContentView(monitor: monitor, column: column, contrast: contrast, settings: settings))
+        makeDesktopWindow(for: ContentView(monitor: monitor, column: column, contrast: contrast))
     }
 
     private func makeDesktopWindow(for content: some View) -> NSWindow {
@@ -202,6 +215,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         positionWidgetWindows()
+        updateContrastCapture(restart: true)
     }
 
     private func positionWidgetWindows() {
@@ -221,6 +235,43 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
             x: visibleFrame.minX + desktopInset,
             y: visibleFrame.minY + desktopInset
         ))
+        if let weatherWindow {
+            weatherWindow.setFrameOrigin(NSPoint(
+                x: visibleFrame.maxX - weatherWindow.frame.width - desktopInset,
+                y: visibleFrame.minY + desktopInset
+            ))
+        }
+        if let clockWindow {
+            clockWindow.setFrameOrigin(NSPoint(
+                x: visibleFrame.midX - clockWindow.frame.width / 2,
+                y: top - clockWindow.frame.height
+            ))
+        }
+    }
+
+    private func showWeatherLocation() {
+        if let weatherLocationWindow, weatherLocationWindow.isVisible {
+            NSApplication.shared.activate()
+            weatherLocationWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let picker = WeatherLocationView(
+            currentLocation: weather.location,
+            onSelect: { [weak self] location in
+                self?.weather.select(location)
+                self?.weatherLocationWindow?.close()
+            },
+            onCancel: { [weak self] in self?.weatherLocationWindow?.close() }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: picker))
+        window.title = "Weather Location"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        weatherLocationWindow = window
+        window.center()
+        NSApplication.shared.activate()
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func configureApplicationMenu() {

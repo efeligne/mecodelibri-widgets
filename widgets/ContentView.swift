@@ -18,7 +18,7 @@ enum MetricLayout {
     static let barHeight: CGFloat = 6
 }
 
-private extension MetricInk {
+extension MetricInk {
     func color(usingGlass: Bool) -> Color {
         if usingGlass { return .primary }
         return isDark ? .black : .white
@@ -123,7 +123,6 @@ struct ContentView: View {
     let monitor: SystemMonitor
     let column: Column
     let contrast: WallpaperContrast
-    let settings: WidgetSettings
 
     var body: some View {
         let ink = switch column {
@@ -131,7 +130,7 @@ struct ContentView: View {
         case .right: contrast.rightRows
         }
 
-        let usingGlass = settings.liquidGlass
+        let usingGlass = contrast.state.usesGlass
         Grid(horizontalSpacing: 0, verticalSpacing: MetricLayout.rowSpacing) {
             switch column {
             case .left:
@@ -166,10 +165,9 @@ struct ContentView: View {
 #Preview {
     let monitor = SystemMonitor()
     let contrast = WallpaperContrast()
-    let settings = WidgetSettings()
     HStack(alignment: .top) {
-        ContentView(monitor: monitor, column: .left, contrast: contrast, settings: settings)
-        ContentView(monitor: monitor, column: .right, contrast: contrast, settings: settings)
+        ContentView(monitor: monitor, column: .left, contrast: contrast)
+        ContentView(monitor: monitor, column: .right, contrast: contrast)
     }
     .task {
         await monitor.run()
