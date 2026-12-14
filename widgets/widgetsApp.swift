@@ -66,11 +66,23 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         self.rightWindow = rightWindow
         let nowPlayingWindow = makeDesktopWindow(
             for: NowPlayingView(contrast: contrast)
+                .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] size in
+                    guard let self else { return }
+                    resizeBottomWindow(self.nowPlayingWindow, to: size, alignedToRight: false)
+                },
+            followsContentSize: true
         )
         self.nowPlayingWindow = nowPlayingWindow
         let clockWindow = makeDesktopWindow(for: DesktopClockView(contrast: contrast))
         self.clockWindow = clockWindow
-        let weatherWindow = makeDesktopWindow(for: WeatherView(model: weather, contrast: contrast))
+        let weatherWindow = makeDesktopWindow(
+            for: WeatherView(model: weather, contrast: contrast)
+                .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] size in
+                    guard let self else { return }
+                    resizeBottomWindow(self.weatherWindow, to: size, alignedToRight: true)
+                },
+            followsContentSize: true
+        )
         self.weatherWindow = weatherWindow
 
         positionWidgetWindows()
@@ -193,7 +205,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         makeDesktopWindow(for: ContentView(monitor: monitor, column: column, contrast: contrast))
     }
 
-    private func makeDesktopWindow(for content: some View) -> NSWindow {
+    private func makeDesktopWindow(for content: some View, followsContentSize: Bool = false) -> NSWindow {
         let hostingView = NSHostingView(rootView: content)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
@@ -201,6 +213,10 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
+        if followsContentSize {
+            // These windows resize explicitly so their desktop anchor stays fixed.
+            hostingView.sizingOptions = []
+        }
         window.contentView = hostingView
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -211,6 +227,26 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         return window
+    }
+
+    private func resizeBottomWindow(_ window: NSWindow?, to contentSize: CGSize, alignedToRight: Bool) {
+        guard let window, contentSize.width.isFinite, contentSize.height.isFinite,
+              contentSize.width > 0, contentSize.height > 0
+        else { return }
+
+        let size = CGSize(width: ceil(contentSize.width), height: ceil(contentSize.height))
+        let frame = window.frame
+        guard frame.size != size else { return }
+
+        window.setFrame(
+            CGRect(
+                x: alignedToRight ? frame.maxX - size.width : frame.minX,
+                y: frame.minY,
+                width: size.width,
+                height: size.height
+            ),
+            display: true
+        )
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {

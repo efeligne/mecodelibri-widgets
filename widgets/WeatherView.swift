@@ -24,7 +24,8 @@ struct WeatherView: View {
         .foregroundStyle(ink.color(usingGlass: usingGlass))
         .shadow(color: ink.edgeColor(usingGlass: usingGlass), radius: 1)
         .padding(.horizontal, 12)
-        .frame(width: 164, height: 46, alignment: .trailing)
+        .padding(.vertical, 10)
+        .fixedSize()
         .glassEffect(usingGlass ? .regular : .identity, in: .rect(cornerRadius: 12))
         .task(id: location) {
             await model.refresh(for: location)

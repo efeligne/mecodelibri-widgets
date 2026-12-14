@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-struct WeatherReading: Equatable {
+struct WeatherReading: Codable, Equatable {
     let temperature: Double
     let code: Int
     let isNight: Bool
@@ -92,6 +92,11 @@ final class WeatherModel {
         case unavailable
     }
 
+    private struct CachedReading: Codable, Equatable {
+        let location: String
+        let reading: WeatherReading
+    }
+
     private struct SavedCity: Decodable {
         let name: String
         let admin1: String?
@@ -113,6 +118,8 @@ final class WeatherModel {
 
     private let defaults: UserDefaults
     private let locationKey = "weatherLocationName"
+    private let cacheKey = "weatherCachedReading"
+    @ObservationIgnored private var cachedReading: CachedReading?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -123,14 +130,23 @@ final class WeatherModel {
             location = oldCity.query
             defaults.set(location, forKey: locationKey)
         }
+        if let data = defaults.data(forKey: cacheKey) {
+            cachedReading = try? JSONDecoder().decode(CachedReading.self, from: data)
+        }
+        status = initialStatus(for: location)
     }
 
     func select(_ newLocation: String) {
         let name = newLocation.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != location else { return }
         location = name
-        status = .loading
+        status = initialStatus(for: name)
         defaults.set(name, forKey: locationKey)
+    }
+
+    private func initialStatus(for location: String) -> Status {
+        guard let cachedReading, cachedReading.location == location else { return .loading }
+        return .stale(cachedReading.reading)
     }
 
     func refresh(for requestedLocation: String) async {
@@ -139,6 +155,11 @@ final class WeatherModel {
                 let reading = try await WttrWeather.currentWeather(for: requestedLocation)
                 guard !Task.isCancelled, requestedLocation == location else { return }
                 status = .current(reading)
+                let snapshot = CachedReading(location: requestedLocation, reading: reading)
+                if snapshot != cachedReading, let data = try? JSONEncoder().encode(snapshot) {
+                    cachedReading = snapshot
+                    defaults.set(data, forKey: cacheKey)
+                }
             } catch {
                 guard !Task.isCancelled, requestedLocation == location else { return }
                 switch status {

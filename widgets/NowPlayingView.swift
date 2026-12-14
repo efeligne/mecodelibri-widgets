@@ -30,12 +30,13 @@ struct NowPlayingView: View {
             .fontDesign(.rounded)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(color)
         .shadow(color: usingGlass ? .clear : edge.opacity(0.85), radius: 1)
         .padding(.horizontal, 12)
-        .frame(width: 475, height: 60)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 475, alignment: .leading)
+        .fixedSize()
         .glassEffect(usingGlass ? .regular : .identity, in: .rect(cornerRadius: 18))
         .task {
             await refreshPlayback()
