@@ -36,12 +36,15 @@ struct ContrastState: Equatable {
 
     let mode: ContrastMode
     let usesGlass: Bool
+    let usesVideoWallpaper: Bool
+    let hasScreenRecordingPermission: Bool
     let blockers: [Blocker]
     var capturePhase: CapturePhase
 
     init(
         mode: ContrastMode,
         usesGlass: Bool,
+        usesVideoWallpaper: Bool = false,
         pausedByLowPowerMode: Bool = false,
         pausedByBatteryPower: Bool = false,
         hasScreenRecordingPermission: Bool = false,
@@ -49,6 +52,8 @@ struct ContrastState: Equatable {
     ) {
         self.mode = mode
         self.usesGlass = usesGlass
+        self.usesVideoWallpaper = usesVideoWallpaper
+        self.hasScreenRecordingPermission = hasScreenRecordingPermission
         self.capturePhase = capturePhase
 
         var blockers: [Blocker] = []
@@ -56,14 +61,14 @@ struct ContrastState: Equatable {
             if usesGlass { blockers.append(.liquidGlass) }
             if pausedByLowPowerMode { blockers.append(.lowPowerMode) }
             if pausedByBatteryPower { blockers.append(.batteryPower) }
-            if !hasScreenRecordingPermission { blockers.append(.screenRecordingPermission) }
+            if !usesVideoWallpaper && !hasScreenRecordingPermission { blockers.append(.screenRecordingPermission) }
         }
         self.blockers = blockers
     }
 
     var canConfigureAdaptiveContrast: Bool { mode == .adaptive && !usesGlass }
     var shouldCapture: Bool { mode == .adaptive && blockers.isEmpty }
-    var canRequestScreenRecording: Bool { blockers == [.screenRecordingPermission] }
+    var canRequestScreenRecording: Bool { canConfigureAdaptiveContrast && !hasScreenRecordingPermission }
 
     var fixedInk: MetricInk? {
         guard !usesGlass else { return nil }

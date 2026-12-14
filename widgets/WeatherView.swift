@@ -37,19 +37,23 @@ struct WeatherView: View {
             Image(systemName: reading.symbol)
                 .font(.system(size: 19, weight: .regular))
                 .frame(width: 22, height: 22)
-                .accessibilityLabel(Text(reading.condition))
-
-            HStack(spacing: 8) {
-                Text("\(reading.temperature, format: .number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))°C")
-                    .font(.system(size: 16, design: .monospaced))
-                    .tracking(1.2)
-                    .accessibilityLabel(Text("\(reading.temperature, format: .number.precision(.fractionLength(0))) degrees Celsius"))
-                if isStale {
-                    Text("Stale")
-                        .font(.caption2.weight(.regular))
-                        .opacity(0.8)
+                .overlay(alignment: .topTrailing) {
+                    if isStale {
+                        Image(systemName: "clock")
+                            .font(.system(size: 9))
+                            .opacity(0.6)
+                            .offset(x: 4, y: -3)
+                            .help("Showing cached weather")
+                            .accessibilityHidden(true)
+                    }
                 }
-            }
+                .accessibilityLabel(Text(reading.condition))
+                .accessibilityValue(isStale ? Text("Cached weather") : Text(""))
+
+            Text("\(reading.temperature, format: .number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))°C")
+                .font(.system(size: 16, design: .monospaced))
+                .tracking(1.2)
+                .accessibilityLabel(Text("\(reading.temperature, format: .number.precision(.fractionLength(0))) degrees Celsius"))
         }
     }
 

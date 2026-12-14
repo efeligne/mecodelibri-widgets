@@ -15,7 +15,7 @@ enum MetricLayout {
     static let valueWidth: CGFloat = 50
     static let barWidth: CGFloat = 150
     static let trailingInset: CGFloat = 10
-    static let barHeight: CGFloat = 6
+    static let barHeight: CGFloat = 2
 }
 
 extension MetricInk {

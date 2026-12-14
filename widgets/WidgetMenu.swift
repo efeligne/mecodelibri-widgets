@@ -56,6 +56,7 @@ final class WidgetSettings {
 @MainActor
 final class WidgetMenu: NSObject, NSMenuDelegate {
     private let settings: WidgetSettings
+    private let videoWallpaper: VideoWallpaper
     private let statusItem: NSStatusItem
     private let loginService = SMAppService.mainApp
     private let settingsChanged: () -> Void
@@ -69,12 +70,14 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
 
     init(
         settings: WidgetSettings,
+        videoWallpaper: VideoWallpaper,
         settingsChanged: @escaping () -> Void,
         contrastState: @escaping () -> ContrastState,
         openWeatherLocation: @escaping () -> Void,
         requestCapturePermission: @escaping () -> Void
     ) {
         self.settings = settings
+        self.videoWallpaper = videoWallpaper
         self.settingsChanged = settingsChanged
         self.contrastState = contrastState
         self.openWeatherLocation = openWeatherLocation
@@ -82,7 +85,8 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
-        let image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "Widgets")
+        let image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Widgets")?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
         image?.isTemplate = true
         statusItem.button?.image = image
         statusItem.button?.toolTip = "Widgets"
@@ -154,18 +158,48 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         intervalItem.isEnabled = state.canConfigureAdaptiveContrast
         menu.addItem(intervalItem)
 
-        let pauseInLowPowerMode = item("Pause in Low Power Mode", toggle: \.pauseInLowPowerMode)
-        pauseInLowPowerMode.isEnabled = state.canConfigureAdaptiveContrast
-        menu.addItem(pauseInLowPowerMode)
-
-        let pauseOnBatteryPower = item("Pause on Battery Power", toggle: \.pauseOnBatteryPower)
-        pauseOnBatteryPower.isEnabled = state.canConfigureAdaptiveContrast
-        menu.addItem(pauseOnBatteryPower)
+        let adaptivePowerTitle = "Adaptive Contrast Power"
+        let adaptivePowerMenu = NSMenu(title: adaptivePowerTitle)
+        adaptivePowerMenu.addItem(item("Pause in Low Power Mode", toggle: \.pauseInLowPowerMode))
+        adaptivePowerMenu.addItem(item("Pause on Battery Power", toggle: \.pauseOnBatteryPower))
+        let adaptivePowerItem = NSMenuItem(title: adaptivePowerTitle, action: nil, keyEquivalent: "")
+        adaptivePowerItem.submenu = adaptivePowerMenu
+        adaptivePowerItem.isEnabled = state.canConfigureAdaptiveContrast
+        menu.addItem(adaptivePowerItem)
 
         menu.addItem(.separator())
         menu.addItem(item("Liquid Glass Background", toggle: \.liquidGlass))
         menu.addItem(item("Hide Dock Icon", toggle: \.hideDockIcon))
         menu.addItem(item("Weather Location…", action: #selector(changeWeatherLocation)))
+
+        menu.addItem(.separator())
+        let wallpaper = item("Video Wallpaper", action: #selector(toggleVideoWallpaper))
+        wallpaper.state = videoWallpaper.isEnabled ? .on : .off
+        wallpaper.isEnabled = !videoWallpaper.isLoading || videoWallpaper.isEnabled
+        menu.addItem(wallpaper)
+        let chooseVideo = item("Choose Video…", action: #selector(chooseWallpaperVideo))
+        chooseVideo.isEnabled = !videoWallpaper.isLoading
+        menu.addItem(chooseVideo)
+        let videoPowerMenu = NSMenu(title: "Video Wallpaper Power")
+        let lowPower = item("Pause in Low Power Mode", action: #selector(toggleVideoLowPowerPause))
+        lowPower.state = videoWallpaper.pauseInLowPowerMode ? .on : .off
+        videoPowerMenu.addItem(lowPower)
+        let battery = item("Pause on Battery Power", action: #selector(toggleVideoBatteryPause))
+        battery.state = videoWallpaper.pauseOnBatteryPower ? .on : .off
+        videoPowerMenu.addItem(battery)
+        let videoPowerItem = NSMenuItem(title: "Video Wallpaper Power", action: nil, keyEquivalent: "")
+        videoPowerItem.submenu = videoPowerMenu
+        menu.addItem(videoPowerItem)
+        let matchMenuBar = item("Match Menu Bar to Video", action: #selector(toggleMenuBarWallpaperMatch))
+        matchMenuBar.state = videoWallpaper.matchesMenuBarToVideo ? .on : .off
+        menu.addItem(matchMenuBar)
+        if let message = videoWallpaper.menuBarWallpaperError {
+            menu.addItem(statusItem(withTitle: message))
+        }
+        if let message = videoWallpaper.statusMessage {
+            menu.addItem(statusItem(withTitle: message))
+        }
+
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Widgets", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApplication.shared
@@ -241,6 +275,26 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
 
     @objc private func openLoginSettings() {
         SMAppService.openSystemSettingsLoginItems()
+    }
+
+    @objc private func toggleVideoWallpaper() {
+        videoWallpaper.toggle()
+    }
+
+    @objc private func toggleMenuBarWallpaperMatch() {
+        videoWallpaper.matchesMenuBarToVideo.toggle()
+    }
+
+    @objc private func toggleVideoLowPowerPause() {
+        videoWallpaper.pauseInLowPowerMode.toggle()
+    }
+
+    @objc private func toggleVideoBatteryPause() {
+        videoWallpaper.pauseOnBatteryPower.toggle()
+    }
+
+    @objc private func chooseWallpaperVideo() {
+        videoWallpaper.chooseVideo()
     }
 
     @objc private func changeWeatherLocation() {

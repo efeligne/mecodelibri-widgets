@@ -28,11 +28,13 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
     private let desktopInset: CGFloat = 24
     private let monitor = SystemMonitor()
     private let weather = WeatherModel()
+    private let videoWallpaper = VideoWallpaper()
     private let contrast = WallpaperContrast()
     private let settings = WidgetSettings()
     private var widgetMenu: WidgetMenu?
     private var activeInterval: Double?
     private var lowPowerObserver: NSObjectProtocol?
+    private var displayObservers: [NSObjectProtocol] = []
     private var powerSourceObserver: CFRunLoopSource?
     private var monitorTask: Task<Void, Never>?
     private var contrastTask: Task<Void, Never>?
@@ -47,6 +49,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         configureApplicationMenu()
         widgetMenu = WidgetMenu(
             settings: settings,
+            videoWallpaper: videoWallpaper,
             settingsChanged: { [weak self] in self?.applySettings() },
             contrastState: { [contrast] in contrast.state },
             openWeatherLocation: { [weak self] in self?.showWeatherLocation() },
@@ -96,12 +99,22 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         monitorTask = Task { [monitor] in
             await monitor.run()
         }
+        videoWallpaper.onVisibilityChange = { [weak self] in self?.updateContrastCapture() }
         observePowerChanges()
+        observeDisplaySleep()
+        observeWallpaperSpaces()
+        updateVideoWallpaperPower()
+        videoWallpaper.restore()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         monitorTask?.cancel()
         contrastTask?.cancel()
+        videoWallpaper.onVisibilityChange = nil
+        videoWallpaper.stop()
+        for observer in displayObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
         if let lowPowerObserver {
             NotificationCenter.default.removeObserver(lowPowerObserver)
         }
@@ -135,6 +148,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateContrastCapture()
+                self?.updateVideoWallpaperPower()
             }
         }
 
@@ -145,12 +159,48 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 let delegate = Unmanaged<WidgetsAppDelegate>.fromOpaque(context).takeUnretainedValue()
                 delegate.updateContrastCapture()
+                delegate.updateVideoWallpaperPower()
             }
         }, context)?.takeRetainedValue()
 
         if let powerSourceObserver {
             CFRunLoopAddSource(CFRunLoopGetMain(), powerSourceObserver, .commonModes)
         }
+    }
+
+    private func observeDisplaySleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        for (notification, sleeping) in [
+            (NSWorkspace.screensDidSleepNotification, true),
+            (NSWorkspace.screensDidWakeNotification, false)
+        ] {
+            let observer = center.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.videoWallpaper.setDisplaySleeping(sleeping)
+                }
+            }
+            displayObservers.append(observer)
+        }
+    }
+
+    private func observeWallpaperSpaces() {
+        let observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.videoWallpaper.refreshMenuBarWallpaper()
+            }
+        }
+        displayObservers.append(observer)
+    }
+
+    private func updateVideoWallpaperPower() {
+        videoWallpaper.updatePower(
+            onBatteryPower: isOnBatteryPower,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
     }
 
     private var isOnBatteryPower: Bool {
@@ -165,13 +215,15 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         var state = ContrastState(
             mode: settings.contrastMode,
             usesGlass: settings.liquidGlass,
+            usesVideoWallpaper: videoWallpaper.hasVisibleVideo,
             pausedByLowPowerMode: adaptive && settings.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled,
             pausedByBatteryPower: adaptive && settings.pauseOnBatteryPower && isOnBatteryPower,
-            hasScreenRecordingPermission: adaptive && CGPreflightScreenCaptureAccess(),
+            hasScreenRecordingPermission: adaptive && !settings.liquidGlass && CGPreflightScreenCaptureAccess(),
             capturePhase: contrast.state.capturePhase
         )
         let interval = state.shouldCapture ? settings.refreshInterval : nil
-        let needsRestart = interval != activeInterval || (restart && interval != nil)
+        let sourceChanged = state.usesVideoWallpaper != contrast.state.usesVideoWallpaper
+        let needsRestart = interval != activeInterval || (interval != nil && (restart || sourceChanged))
         if needsRestart, interval != nil {
             state.capturePhase = .sampling
         }
@@ -184,6 +236,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
         previousTask?.cancel()
         guard let interval else { return }
 
+        let videoSource = state.usesVideoWallpaper ? videoWallpaper : nil
         contrastTask = Task { [weak self, contrast] in
             // Wait for any in-flight screenshot before starting the new cycle.
             await previousTask?.value
@@ -194,6 +247,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
                 nowPlayingWindow: nowPlayingWindow,
                 clockWindow: clockWindow,
                 weatherWindow: weatherWindow,
+                videoWallpaper: videoSource,
                 interval: .seconds(interval),
                 onPhaseChange: { self?.widgetMenu?.refreshContrastStatus() },
                 onPermissionLost: { self?.updateContrastCapture() }
@@ -251,6 +305,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         positionWidgetWindows()
+        videoWallpaper.updateDisplay()
         updateContrastCapture(restart: true)
     }
 

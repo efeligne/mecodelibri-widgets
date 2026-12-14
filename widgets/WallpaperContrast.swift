@@ -43,6 +43,7 @@ final class WallpaperContrast {
         nowPlayingWindow: NSWindow,
         clockWindow: NSWindow,
         weatherWindow: NSWindow,
+        videoWallpaper: VideoWallpaper?,
         interval: Duration,
         onPhaseChange: () -> Void,
         onPermissionLost: () -> Void
@@ -50,7 +51,7 @@ final class WallpaperContrast {
         resetPendingSamples()
 
         while !Task.isCancelled {
-            guard CGPreflightScreenCaptureAccess() else {
+            guard videoWallpaper != nil || CGPreflightScreenCaptureAccess() else {
                 onPermissionLost()
                 return
             }
@@ -62,7 +63,8 @@ final class WallpaperContrast {
                     rightWindow: rightWindow,
                     nowPlayingWindow: nowPlayingWindow,
                     clockWindow: clockWindow,
-                    weatherWindow: weatherWindow
+                    weatherWindow: weatherWindow,
+                    videoWallpaper: videoWallpaper
                 )
             } catch {
                 guard !Task.isCancelled else { return }
@@ -71,7 +73,7 @@ final class WallpaperContrast {
             }
 
             guard !Task.isCancelled else { return }
-            guard CGPreflightScreenCaptureAccess() else {
+            guard videoWallpaper != nil || CGPreflightScreenCaptureAccess() else {
                 onPermissionLost()
                 return
             }
@@ -96,7 +98,8 @@ final class WallpaperContrast {
         rightWindow: NSWindow,
         nowPlayingWindow: NSWindow,
         clockWindow: NSWindow,
-        weatherWindow: NSWindow
+        weatherWindow: NSWindow,
+        videoWallpaper: VideoWallpaper?
     ) async throws -> ContrastState.CapturePhase {
         guard let screen = NSScreen.screens.first,
               let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
@@ -112,29 +115,17 @@ final class WallpaperContrast {
         let clockFrame = clockWindow.frame
         let weatherFrame = weatherWindow.frame
         let windows = [leftWindow, rightWindow, nowPlayingWindow, clockWindow, weatherWindow]
-        let widgetWindowIDs = windows.map(\.windowNumber)
-        let widgetLevel = leftWindow.level.rawValue
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+        let frame: CGImage?
+        if let videoWallpaper {
+            frame = await videoWallpaper.sampleFrameForContrast(displaySize: screenFrame.size)
+        } else {
+            frame = try await captureDesktop(displayID: displayID, size: screenFrame.size, excluding: windows)
+        }
+        try Task.checkCancellation()
+        guard let image = frame else {
             resetPendingSamples()
             return .waitingForWallpaper
         }
-
-        // Desktop-level widgets can be absent when enumeration excludes desktop windows.
-        let excluded = content.windows.filter { window in
-            widgetWindowIDs.contains(Int(window.windowID)) || window.windowLayer >= widgetLevel
-        }
-        let filter = SCContentFilter(display: display, excludingWindows: excluded)
-        filter.includeMenuBar = false
-
-        let configuration = SCStreamConfiguration()
-        configuration.width = 960
-        configuration.height = max(1, Int(CGFloat(configuration.width) * screenFrame.height / screenFrame.width))
-        configuration.showsCursor = false
-        configuration.ignoreShadowsDisplay = true
-        try Task.checkCancellation()
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        try Task.checkCancellation()
 
         guard leftWindow.frame == leftFrame, rightWindow.frame == rightFrame,
               nowPlayingWindow.frame == nowPlayingFrame, clockWindow.frame == clockFrame,
@@ -146,7 +137,7 @@ final class WallpaperContrast {
             return .waitingForWallpaper
         }
 
-        guard CGPreflightScreenCaptureAccess() else { return .waitingForWallpaper }
+        guard videoWallpaper != nil || CGPreflightScreenCaptureAccess() else { return .waitingForWallpaper }
 
         let phase: ContrastState.CapturePhase = pendingLeftRows == nil ? .sampling : .active
         let leftSample = sampleRows(in: leftFrame, on: screenFrame, image: image, previous: adaptiveLeftRows)
@@ -174,6 +165,28 @@ final class WallpaperContrast {
         }
         pendingWeatherInk = weatherSample
         return phase
+    }
+
+    private func captureDesktop(displayID: CGDirectDisplayID, size: CGSize, excluding windows: [NSWindow]) async throws -> CGImage? {
+        let widgetWindowIDs = windows.map(\.windowNumber)
+        let widgetLevel = windows.first?.level.rawValue ?? NSWindow.Level.normal.rawValue
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return nil }
+
+        // Desktop-level widgets can be absent when enumeration excludes desktop windows.
+        let excluded = content.windows.filter { window in
+            widgetWindowIDs.contains(Int(window.windowID)) || window.windowLayer >= widgetLevel
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: excluded)
+        filter.includeMenuBar = false
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = 960
+        configuration.height = max(1, Int(CGFloat(configuration.width) * size.height / size.width))
+        configuration.showsCursor = false
+        configuration.ignoreShadowsDisplay = true
+        try Task.checkCancellation()
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
     private func confirmedRows(
