@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Widgets samples the desktop colors behind each column to keep indicators readable.</string>
+	<string>Mecodelibri Widgets samples the desktop colors behind each column to keep indicators readable.</string>
 </dict>
 </plist>

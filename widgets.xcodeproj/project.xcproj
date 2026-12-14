@@ -29,7 +29,7 @@
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/widgets.app", "id": "060025B230CF15FA00263173", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Mecodelibri Widgets.app", "id": "060025B230CF15FA00263173", "type": "wrapper.application", "index": false },
       ],
     },
   ],
@@ -37,7 +37,7 @@
     {
       "name": "widgets",
       "id": "060025B130CF15FA00263173",
-      "product": "Products/widgets.app",
+      "product": "Products/Mecodelibri Widgets.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
@@ -73,7 +73,7 @@
         ],
         "MARKETING_VERSION": "1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.mecodelibri.widgets",
-        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "PRODUCT_NAME": "Mecodelibri Widgets",
         "REGISTER_APP_GROUPS": "YES",
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",

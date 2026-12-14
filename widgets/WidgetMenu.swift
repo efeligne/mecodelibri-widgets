@@ -85,11 +85,11 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
-        let image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Widgets")?
+        let image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Mecodelibri Widgets")?
             .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
         image?.isTemplate = true
         statusItem.button?.image = image
-        statusItem.button?.toolTip = "Widgets"
+        statusItem.button?.toolTip = "Mecodelibri Widgets"
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -201,7 +201,7 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Widgets", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Mecodelibri Widgets", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApplication.shared
         menu.addItem(quit)
     }

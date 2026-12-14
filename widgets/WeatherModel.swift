@@ -50,7 +50,8 @@ enum WttrWeather {
 
     static func currentWeather(for location: String) async throws -> WeatherReading {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/+;"))
-        guard let encodedLocation = location.addingPercentEncoding(withAllowedCharacters: allowed) else {
+        guard let encodedLocation = location.addingPercentEncoding(withAllowedCharacters: allowed)
+        else {
             throw URLError(.badURL)
         }
 
@@ -69,8 +70,8 @@ enum WttrWeather {
 
         let payload = try JSONDecoder().decode(Response.self, from: data)
         guard let current = payload.currentCondition.first,
-              let temperature = Double(current.temperature), temperature.isFinite,
-              let code = Int(current.weatherCode)
+            let temperature = Double(current.temperature), temperature.isFinite,
+            let code = Int(current.weatherCode)
         else { throw URLError(.cannotParseResponse) }
 
         return WeatherReading(
@@ -113,7 +114,7 @@ final class WeatherModel {
         }
     }
 
-    private(set) var location = "Saint Petersburg, Russia"
+    private(set) var location = "Greenwich"
     private(set) var status: Status = .loading
 
     private let defaults: UserDefaults
@@ -126,7 +127,8 @@ final class WeatherModel {
         if let saved = defaults.string(forKey: locationKey), !saved.isEmpty {
             location = saved
         } else if let data = defaults.data(forKey: "weatherLocation"),
-                  let oldCity = try? JSONDecoder().decode(SavedCity.self, from: data) {
+            let oldCity = try? JSONDecoder().decode(SavedCity.self, from: data)
+        {
             location = oldCity.query
             defaults.set(location, forKey: locationKey)
         }
