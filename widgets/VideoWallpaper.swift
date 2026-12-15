@@ -22,7 +22,7 @@ final class VideoWallpaper {
     private var frameGenerator: AVAssetImageGenerator?
     private var panel: NSOpenPanel?
     private var loadTask: Task<Void, Never>?
-    private var hasStartedPlayback = false
+    private var firstFrameObserver: NSKeyValueObservation?
     private var displaySleeping = false
     private var onBatteryPower = false
     private var lowPowerMode = false
@@ -46,7 +46,7 @@ final class VideoWallpaper {
     }
 
     var pauseOnBatteryPower: Bool {
-        get { defaults.object(forKey: "videoWallpaperPauseOnBatteryPower") as? Bool ?? true }
+        get { defaults.object(forKey: "videoWallpaperPauseOnBatteryPower") as? Bool ?? false }
         set {
             defaults.set(newValue, forKey: "videoWallpaperPauseOnBatteryPower")
             updatePlayback()
@@ -111,15 +111,27 @@ final class VideoWallpaper {
     }
 
     func chooseVideo() {
-        guard panel == nil, !isLoading else { return }
+        guard !isLoading else { return }
+        if let panel {
+            NSApplication.shared.activate()
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
         let picker = NSOpenPanel()
         picker.title = "Choose Video"
         picker.allowedContentTypes = [.movie]
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
+        picker.level = .floating
         panel = picker
-        NSApplication.shared.activate()
+
+        // Let the status menu finish closing before requesting keyboard focus.
+        Task { @MainActor [weak self, weak picker] in
+            guard let picker, self?.panel === picker else { return }
+            NSApplication.shared.activate()
+            picker.makeKeyAndOrderFront(nil)
+        }
         picker.begin { [weak self, weak picker] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -303,19 +315,33 @@ final class VideoWallpaper {
         window.contentView = view
         videoView = view
         videoWindow = window
+        firstFrameObserver = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            let layerID = ObjectIdentifier(layer)
+            Task { @MainActor [weak self] in
+                guard let self, let currentLayer = self.videoView?.playerLayer,
+                      ObjectIdentifier(currentLayer) == layerID, currentLayer.isReadyForDisplay else { return }
+                self.firstFrameObserver = nil
+                self.updatePlayback()
+            }
+        }
     }
 
     private func updatePlayback() {
         guard let player, videoWindow != nil else { return }
-        guard isEnabled, NSScreen.screens.first != nil, !pausedByBatteryPower, !pausedByLowPowerMode, !displaySleeping else {
+        guard isEnabled, NSScreen.screens.first != nil, !displaySleeping else {
             player.pause()
-            if !hasStartedPlayback { setVideoVisible(false) }
             return
         }
 
-        setVideoVisible(true)
-        player.play()
-        hasStartedPlayback = true
+        // A paused player can display its first frame without starting playback.
+        if videoView?.playerLayer.isReadyForDisplay == true {
+            setVideoVisible(true)
+        }
+        if pausedByBatteryPower || pausedByLowPowerMode {
+            player.pause()
+        } else {
+            player.play()
+        }
     }
 
     private func setVideoVisible(_ visible: Bool) {
@@ -472,6 +498,7 @@ final class VideoWallpaper {
 
     private func removePlayback() {
         setVideoVisible(false)
+        firstFrameObserver = nil
         player?.pause()
         videoView?.playerLayer.player = nil
         looperObserver?.invalidate()
@@ -488,7 +515,7 @@ final class VideoWallpaper {
         videoView = nil
         looper = nil
         player = nil
-        hasStartedPlayback = false
+
         lastContrastFrame = nil
     }
 }

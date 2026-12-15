@@ -50,20 +50,18 @@ struct WeatherView: View {
                 .accessibilityLabel(Text(reading.condition))
                 .accessibilityValue(isStale ? Text("Cached weather") : Text(""))
 
-            Text("\(reading.temperature, format: .number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))°C")
-                .font(.system(size: 16, design: .monospaced))
-                .tracking(1.2)
-                .accessibilityLabel(Text("\(reading.temperature, format: .number.precision(.fractionLength(0))) degrees Celsius"))
-                .offset(y: -5)
-                .overlay(alignment: .bottom) {
-                    Text(verbatim: model.location)
-                        .font(.system(size: 10))
-                        .opacity(0.8)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-                        .offset(y: 7)
-                        .help(model.location)
-                }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(reading.temperature, format: .number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))°C")
+                    .font(.system(size: 16, design: .monospaced))
+                    .tracking(1.2)
+                    .accessibilityLabel(Text("\(reading.temperature, format: .number.precision(.fractionLength(0))) degrees Celsius"))
+
+                Text(verbatim: model.location)
+                    .font(.system(size: 10))
+                    .opacity(0.8)
+                    .lineLimit(1)
+            }
+            .frame(height: 22)
         }
     }
 
