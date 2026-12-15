@@ -76,7 +76,7 @@ private final class WidgetsAppDelegate: NSObject, NSApplicationDelegate {
             followsContentSize: true
         )
         self.nowPlayingWindow = nowPlayingWindow
-        let clockWindow = makeDesktopWindow(for: DesktopClockView(contrast: contrast))
+        let clockWindow = makeDesktopWindow(for: DesktopClockView(contrast: contrast, settings: settings))
         self.clockWindow = clockWindow
         let weatherWindow = makeDesktopWindow(
             for: WeatherView(model: weather, contrast: contrast)

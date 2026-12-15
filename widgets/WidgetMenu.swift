@@ -7,6 +7,10 @@ import ServiceManagement
 final class WidgetSettings {
     static let refreshIntervals: [Double] = [0.5, 1, 2, 5, 10]
 
+    var clockStyle: ClockStyle {
+        didSet { defaults.set(clockStyle.rawValue, forKey: "clockStyle") }
+    }
+
     var contrastMode: ContrastMode {
         didSet { defaults.set(contrastMode.rawValue, forKey: "contrastMode") }
     }
@@ -35,6 +39,7 @@ final class WidgetSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        clockStyle = defaults.string(forKey: "clockStyle").flatMap(ClockStyle.init(rawValue:)) ?? .classic
         defaults.register(defaults: [
             "refreshInterval": 2.0,
             "pauseInLowPowerMode": true,
@@ -170,6 +175,16 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Liquid Glass Background", toggle: \.liquidGlass))
         menu.addItem(item("Hide Dock Icon", toggle: \.hideDockIcon))
+        let clockMenu = NSMenu(title: String(localized: "Clock Style"))
+        for style in ClockStyle.allCases {
+            let option = item(style.title, action: #selector(selectClockStyle))
+            option.representedObject = style
+            option.state = settings.clockStyle == style ? .on : .off
+            clockMenu.addItem(option)
+        }
+        let clockItem = NSMenuItem(title: clockMenu.title, action: nil, keyEquivalent: "")
+        clockItem.submenu = clockMenu
+        menu.addItem(clockItem)
         menu.addItem(item("Weather Location…", action: #selector(changeWeatherLocation)))
 
         menu.addItem(.separator())
@@ -241,6 +256,11 @@ final class WidgetMenu: NSObject, NSMenuDelegate {
         else { return }
         settings[keyPath: keyPath].toggle()
         settingsChanged()
+    }
+
+    @objc private func selectClockStyle(_ sender: NSMenuItem) {
+        guard let style = sender.representedObject as? ClockStyle else { return }
+        settings.clockStyle = style
     }
 
     @objc private func selectContrast(_ sender: NSMenuItem) {
